@@ -1,0 +1,19 @@
+Total Revenue = SUM(Fact_Revenues[Revenue])
+
+Total Volume (MCM) = SUM(Fact_Revenues[VolumeMCM])
+
+Revenue YTD = TOTALYTD([Total Revenue], 'Calendar'[Date])
+
+Volume YTD (MCM) = TOTALYTD([Total Volume (MCM)], 'Calendar'[Date])
+
+Prev Month Revenue = CALCULATE([Total Revenue], DATEADD('Calendar'[Date], -1, MONTH))
+
+MoM Growth % = DIVIDE([Total Revenue] - [Prev Month Revenue], [Prev Month Revenue])
+
+Avg Price per MCM = DIVIDE([Total Revenue], [Total Volume (MCM)])
+
+Revenue Share % = 
+DIVIDE(
+    [Total Revenue],
+    CALCULATE([Total Revenue], ALL(Fact_Revenues[RevenueItem]))
+)

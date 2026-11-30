@@ -1,0 +1,9 @@
+Calendar = 
+ADDCOLUMNS(
+    CALENDAR(MIN(Fact_Revenues[PeriodDate]), EOMONTH(MAX(Fact_Revenues[PeriodDate]), 0)),
+    "Year", YEAR([Date]),
+    "MonthNum", MONTH([Date]),
+    "Month", FORMAT([Date], "MMM"),
+    "Quarter", "Q" & QUARTER([Date]),
+    "YearMonth", FORMAT([Date], "yyyy.MM")
+)

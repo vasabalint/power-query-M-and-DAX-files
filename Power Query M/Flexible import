@@ -1,7 +1,7 @@
 let
-    // 1. Set the folder path for this year and the target year (set TargetYear = null to disable year filtering)
-    FolderPath = ...........,
-    TargetYear = .......,
+    // 1. Set the folder path for this year and the target year (set TargetYear = null to load all years in the folder)
+    FolderPath = ..............,
+    TargetYear = ......,
 
     // Empty schema table for safely skipping non-matching or empty sheets
     EmptyResultTable = #table(
@@ -9,15 +9,15 @@ let
         {}
     ),
 
-    // 2. Month dictionary (English and Hungarian full/abbreviated names)
+    // 2. Month dictionary (English & Hungarian full and abbreviated names)
     MonthLookup = [
         JAN = 1, JANUARY = 1, JANUAR = 1, #"JANUÁR" = 1,
-        FEB = 2, FEBRUARY = 2, FEBRUAR = 2, #"FEBRUÁR" = 2,
-        MAR = 3, MARCH = 3, MARCIUS = 3, #"MÁRCIUS" = 3,
-        APR = 4, APRIL = 4, APRILIS = 4, #"ÁPRILIS" = 4,
-        MAY = 5, MAJ = 5, MAJUS = 5, #"MÁJUS" = 5,
-        JUN = 6, JUNE = 6, JUNIUS = 6, #"JÚNIUS" = 6,
-        JUL = 7, JULY = 7, JULIUS = 7, #"JÚLIUS" = 7,
+        FEB = 2, FEBRUARY = 2, FEBR = 2, FEBRUAR = 2, #"FEBRUÁR" = 2,
+        MAR = 3, MARCH = 3, MARC = 3, #"MÁRC" = 3, MARCIUS = 3, #"MÁRCIUS" = 3,
+        APR = 4, APRIL = 4, #"ÁPR" = 4, APRILIS = 4, #"ÁPRILIS" = 4,
+        MAY = 5, MAJ = 5, #"MÁJ" = 5, MAJUS = 5, #"MÁJUS" = 5,
+        JUN = 6, JUNE = 6, #"JÚN" = 6, JUNIUS = 6, #"JÚNIUS" = 6,
+        JUL = 7, JULY = 7, #"JÚL" = 7, JULIUS = 7, #"JÚLIUS" = 7,
         AUG = 8, AUGUST = 8, AUGUSZTUS = 8,
         SEP = 9, SEPT = 9, SEPTEMBER = 9, SZEPT = 9, SZEPTEMBER = 9,
         OCT = 10, OCTOBER = 10, OKT = 10, OKTOBER = 10, #"OKTÓBER" = 10,
@@ -40,6 +40,10 @@ let
             else Text.Upper(Text.Trim(Text.Replace(Text.Clean(Text.From(val)), Character.FromNumber(160), " ")))
         otherwise "",
 
+    // Helper: check if value is an Excel date/datetime
+    fxIsDateValue = (val as any) as logical =>
+        try (val <> null and (Value.Is(val, type date) or Value.Is(val, type datetime))) otherwise false,
+
     // Helper: check if text contains a valid month word
     fxHasMonthWord = (txt as text) as logical =>
         let
@@ -47,212 +51,267 @@ let
         in
             List.AnyTrue(List.Transform(Words, each Record.FieldOrDefault(MonthLookup, _, null) <> null)),
 
-    // Helper: parse PeriodDate (1st of month) from text, falling back to TargetYear if no year is found
-    fxParseDate = (rawText as nullable text) as nullable date =>
+    // Helper: check if a sheet name represents a month (word or 01..12)
+    fxIsMonthSheetName = (sheetName as text) as logical =>
         let
-            Clean = if rawText = null then "" else fxNorm(rawText),
+            Norm = fxNorm(sheetName),
+            NumVal = try Number.FromText(Norm) otherwise null
+        in
+            fxHasMonthWord(Norm) or (NumVal <> null and NumVal >= 1 and NumVal <= 12),
+
+    // Helper: extract Month (1..12) independently from a date cell, text, sheet name, or filename
+    fxExtractMonth = (rawVal as any) as nullable number =>
+        let
+            AsDate = if fxIsDateValue(rawVal) then (try Date.Month(Date.From(rawVal)) otherwise null) else null,
+            Clean = fxNorm(rawVal),
             WordTokens = List.Select(Text.SplitAny(Clean, " ,.-_/()0123456789"), each _ <> ""),
-            MatchedMonths = List.RemoveNulls(
+            MatchedWords = List.RemoveNulls(
                 List.Transform(WordTokens, each Record.FieldOrDefault(MonthLookup, _, null))
             ),
-            MonthFromWords = if List.Count(MatchedMonths) > 0 then MatchedMonths{0} else null,
+            NumTokens = List.Select(
+                Text.SplitAny(Clean, " ,.-_/()"),
+                each _ <> "" and Text.Select(_, {"0".."9"}) = _
+            ),
+            YmTokens = List.Select(NumTokens, each Text.Length(_) = 6 and Text.StartsWith(_, "20")),
+            YmMonth = if List.Count(YmTokens) > 0 then (try Number.FromText(Text.End(YmTokens{0}, 2)) otherwise null) else null,
+            ValidYmMonth = if YmMonth <> null and YmMonth >= 1 and YmMonth <= 12 then YmMonth else null,
 
+            Year4Tokens = List.Select(NumTokens, each Text.Length(_) = 4 and Text.StartsWith(_, "20")),
+            MonthNumTokens = List.Select(
+                NumTokens,
+                each Text.Length(_) <= 2 and (try Number.FromText(_) >= 1 and Number.FromText(_) <= 12 otherwise false)
+            ),
+            NumericMonth =
+                if ValidYmMonth <> null then ValidYmMonth
+                else if (List.Count(Year4Tokens) > 0 or List.Count(WordTokens) = 0) and List.Count(MonthNumTokens) = 1
+                then Number.FromText(MonthNumTokens{0})
+                else null
+        in
+            if AsDate <> null then AsDate
+            else if List.Count(MatchedWords) > 0 then MatchedWords{0}
+            else NumericMonth,
+
+    // Helper: extract Year (2000..2099) independently (strictly ignores day/month numbers like 01..19)
+    fxExtractYear = (rawVal as any) as nullable number =>
+        let
+            AsDate = if fxIsDateValue(rawVal) then (try Date.Year(Date.From(rawVal)) otherwise null) else null,
+            Clean = fxNorm(rawVal),
             NumTokens = List.Select(
                 Text.SplitAny(Clean, " ,.-_/()"),
                 each _ <> "" and Text.Select(_, {"0".."9"}) = _
             ),
             Year4Tokens = List.Select(NumTokens, each Text.Length(_) = 4 and Text.StartsWith(_, "20")),
+            YmTokens = List.Select(NumTokens, each Text.Length(_) = 6 and Text.StartsWith(_, "20")),
             Year2Tokens = List.Select(
                 NumTokens,
-                each Text.Length(_) = 2 and (try Number.FromText(_) >= 10 and Number.FromText(_) <= 49 otherwise false)
-            ),
-            DigitsOnly = Text.Select(Clean, {"0".."9"}),
-            YearNum =
-                if List.Count(Year4Tokens) > 0 then Number.FromText(List.Last(Year4Tokens))
-                else if List.Count(Year2Tokens) > 0 then 2000 + Number.FromText(List.Last(Year2Tokens))
-                else if Text.Length(DigitsOnly) >= 4 and Text.StartsWith(Text.End(DigitsOnly, 4), "20") then Number.FromText(Text.End(DigitsOnly, 4))
-                else if Text.Length(DigitsOnly) >= 2 then 2000 + Number.FromText(Text.End(DigitsOnly, 2))
-                else TargetYear,
-
-            MonthNumTokens = List.Select(
-                NumTokens,
-                each Text.Length(_) <= 2
-                    and (try Number.FromText(_) >= 1 and Number.FromText(_) <= 12 otherwise false)
-            ),
-            MonthNum =
-                if MonthFromWords <> null then MonthFromWords
-                else if List.Count(Year4Tokens) > 0 and List.Count(MonthNumTokens) > 0 then Number.FromText(MonthNumTokens{0})
-                else null,
-
-            Result = if YearNum <> null and MonthNum <> null then #date(YearNum, MonthNum, 1) else null
+                each Text.Length(_) = 2 and (try Number.FromText(_) >= 20 and Number.FromText(_) <= 39 otherwise false)
+            )
         in
-            Result,
+            if AsDate <> null then AsDate
+            else if List.Count(Year4Tokens) > 0 then Number.FromText(List.Last(Year4Tokens))
+            else if List.Count(YmTokens) > 0 then Number.FromText(Text.Start(YmTokens{0}, 4))
+            else if List.Count(Year2Tokens) > 0 then 2000 + Number.FromText(List.Last(Year2Tokens))
+            else null,
 
     // 3A. Process a single sheet
     fxProcessSheet = (sheetTable as table, sheetName as text, fileName as text) as table =>
         let
             RowList = Table.ToRows(sheetTable),
 
-            HeaderStrictCandidates = List.Select(
-                {0 .. List.Count(RowList) - 1},
-                (idx) =>
-                    let
-                        RowUpper = List.Transform(RowList{idx}, each fxNorm(_)),
-                        HasVolume = List.AnyTrue(List.Transform(RowUpper, each Text.Contains(_, "VOLUME") or Text.Contains(_, "MCM"))),
-                        HasPeriodOrMonth = List.AnyTrue(
-                            List.Transform(RowUpper, (cell) => Text.Contains(cell, "PERIOD") or fxHasMonthWord(cell))
-                        )
-                    in
-                        HasVolume and HasPeriodOrMonth
-            ),
-            HeaderFallbackCandidates = List.Select(
-                {0 .. List.Count(RowList) - 1},
-                (idx) =>
-                    let
-                        RowUpper = List.Transform(RowList{idx}, each fxNorm(_))
-                    in
-                        List.AnyTrue(List.Transform(RowUpper, each Text.Contains(_, "PERIOD")))
-            ),
-            HeaderRowIndex =
-                if List.Count(HeaderStrictCandidates) > 0 then HeaderStrictCandidates{0}
-                else if List.Count(HeaderFallbackCandidates) > 0 then HeaderFallbackCandidates{0}
-                else null,
-
-            ParsedOutput =
-                if HeaderRowIndex = null then
+            ParsedSheet =
+                if List.Count(RowList) = 0 then
                     EmptyResultTable
                 else
                     let
-                        HeaderRow = RowList{HeaderRowIndex},
-                        HeaderUpper = List.Transform(HeaderRow, each fxNorm(_)),
-
-                        PeriodCandidates = List.Select(
-                            {0 .. List.Count(HeaderUpper) - 1},
-                            each Text.Contains(HeaderUpper{_}, "PERIOD") and not Text.Contains(HeaderUpper{_}, "YTD")
-                        ),
-                        MonthCandidates = List.Select(
-                            {0 .. List.Count(HeaderUpper) - 1},
+                        // Locate header row (handles text headers AND Excel date cells)
+                        HeaderStrictCandidates = List.Select(
+                            {0 .. List.Count(RowList) - 1},
                             (idx) =>
-                                not Text.Contains(HeaderUpper{idx}, "YTD")
-                                and not Text.Contains(HeaderUpper{idx}, "VOLUME")
-                                and not Text.Contains(HeaderUpper{idx}, "MCM")
-                                and fxHasMonthWord(HeaderUpper{idx})
-                        ),
-                        PeriodColIndex =
-                            if List.Count(PeriodCandidates) > 0 then PeriodCandidates{0}
-                            else if List.Count(MonthCandidates) > 0 then MonthCandidates{0}
-                            else null
-                    in
-                        if PeriodColIndex = null then
-                            EmptyResultTable
-                        else
-                            let
-                                PeriodHeaderText = HeaderUpper{PeriodColIndex},
-
-                                NextRowUpper =
-                                    if HeaderRowIndex + 1 < List.Count(RowList)
-                                    then List.Transform(RowList{HeaderRowIndex + 1}, each fxNorm(_))
-                                    else {},
-                                RightVolSameRow = List.Select(
-                                    {PeriodColIndex + 1 .. List.Count(HeaderUpper) - 1},
-                                    each HeaderUpper{_} <> "" and not Text.Contains(HeaderUpper{_}, "YTD")
-                                ),
-                                RightVolNextRow = List.Select(
-                                    {PeriodColIndex + 1 .. List.Count(NextRowUpper) - 1},
-                                    each Text.Contains(NextRowUpper{_}, "VOLUME") or Text.Contains(NextRowUpper{_}, "MCM")
-                                ),
-                                VolumeColIndex =
-                                    if List.Count(RightVolSameRow) > 0 then RightVolSameRow{0}
-                                    else if List.Count(RightVolNextRow) > 0 then RightVolNextRow{0}
-                                    else null,
-
-                                RawHeaderVal = try HeaderRow{PeriodColIndex} otherwise null,
-                                HeaderAsDate =
-                                    try
-                                        if RawHeaderVal <> null and (Value.Is(RawHeaderVal, type date) or Value.Is(RawHeaderVal, type datetime))
-                                        then #date(Date.Year(Date.From(RawHeaderVal)), Date.Month(Date.From(RawHeaderVal)), 1)
-                                        else null
-                                    otherwise null,
-                                HeaderDate = fxParseDate(PeriodHeaderText),
-                                SheetDate = fxParseDate(sheetName),
-                                CombinedDate = fxParseDate(sheetName & " " & PeriodHeaderText & " " & fileName),
-                                FileDate = fxParseDate(fileName),
-                                PeriodDate =
-                                    if HeaderAsDate <> null then HeaderAsDate
-                                    else if HeaderDate <> null then HeaderDate
-                                    else if SheetDate <> null then SheetDate
-                                    else if CombinedDate <> null then CombinedDate
-                                    else FileDate,
-
-                                SearchColLimit = if PeriodColIndex > 0 then PeriodColIndex - 1 else 0,
-                                FindLabelPos = (targetCheck as function) as record =>
-                                    let
-                                        MatchesPerRow = List.Transform(
-                                            {0 .. List.Count(RowList) - 1},
-                                            (rIdx) =>
+                                let
+                                    RawRow = RowList{idx},
+                                    RowUpper = List.Transform(RawRow, each fxNorm(_)),
+                                    HasVolume = List.AnyTrue(List.Transform(RowUpper, each Text.Contains(_, "VOLUME") or Text.Contains(_, "MCM"))),
+                                    HasPeriodOrMonth = List.AnyTrue(
+                                        List.Transform(
+                                            RawRow,
+                                            (cell) =>
                                                 let
-                                                    r = RowList{rIdx},
-                                                    MaxC = List.Min({SearchColLimit, List.Count(r) - 1}),
-                                                    FoundCols = if MaxC >= 0 then List.Select(
-                                                        {0 .. MaxC},
-                                                        (cIdx) => targetCheck(fxNorm(r{cIdx}))
-                                                    ) else {}
+                                                    t = fxNorm(cell)
                                                 in
-                                                    if List.Count(FoundCols) > 0 then [RowIdx = rIdx, ColIdx = FoundCols{0}] else null
-                                        ),
-                                        NonNull = List.RemoveNulls(MatchesPerRow)
-                                    in
-                                        if List.Count(NonNull) > 0 then NonNull{0} else [RowIdx = -1, ColIdx = -1],
-
-                                RevHeaderPos = FindLabelPos((t) => List.Contains({"REVENUES", "REVENUES:", "REVENUE", "REVENUE:"}, t)),
-                                TotalRevPos = FindLabelPos((t) => Text.StartsWith(t, "TOTAL REVENUE")),
-                                ExpensesPos = FindLabelPos((t) => Text.StartsWith(t, "EXPENSES")),
-
-                                LabelColIndex =
-                                    if RevHeaderPos[ColIdx] >= 0 then RevHeaderPos[ColIdx]
-                                    else if TotalRevPos[ColIdx] >= 0 then TotalRevPos[ColIdx]
-                                    else 0,
-
-                                StartIdx =
-                                    if RevHeaderPos[RowIdx] >= 0 then RevHeaderPos[RowIdx] + 1
-                                    else HeaderRowIndex + 1,
-
-                                EndIdx =
-                                    if TotalRevPos[RowIdx] > StartIdx then TotalRevPos[RowIdx]
-                                    else if ExpensesPos[RowIdx] > StartIdx then ExpensesPos[RowIdx]
-                                    else List.Count(RowList),
-
-                                SafeStart = List.Min({StartIdx, List.Count(RowList)}),
-                                SafeCount = List.Max({0, EndIdx - SafeStart}),
-                                DataRows = List.Range(RowList, SafeStart, SafeCount),
-
-                                ParsedRecords = List.Transform(
-                                    DataRows,
-                                    (row) => [
-                                        SheetName = sheetName,
-                                        PeriodDate = PeriodDate,
-                                        RevenueItem = if List.Count(row) > LabelColIndex then (try if row{LabelColIndex} <> null then Text.Trim(Text.Replace(Text.Clean(Text.From(row{LabelColIndex})), Character.FromNumber(160), " ")) else null otherwise null) else null,
-                                        Revenue = if List.Count(row) > PeriodColIndex then (try Number.From(row{PeriodColIndex}) otherwise null) else null,
-                                        VolumeMCM = if VolumeColIndex <> null and List.Count(row) > VolumeColIndex then (try Number.From(row{VolumeColIndex}) otherwise null) else null
-                                    ]
-                                ),
-                                RawTable = Table.FromRecords(ParsedRecords, {"SheetName", "PeriodDate", "RevenueItem", "Revenue", "VolumeMCM"}),
-
-                                FilteredTable = Table.SelectRows(
-                                    RawTable,
-                                    each [RevenueItem] <> null
-                                        and [RevenueItem] <> ""
-                                        and ([Revenue] <> null or [VolumeMCM] <> null)
-                                        and not (
-                                            Text.StartsWith(Text.Lower([RevenueItem]), "revenue under")
-                                            and not Text.StartsWith(Text.Lower([RevenueItem]), "revenue under gda")
+                                                    fxIsDateValue(cell) or Text.Contains(t, "PERIOD") or fxHasMonthWord(t)
                                         )
-                                        and not Text.Contains(Text.Lower([RevenueItem]), "condensate sales")
-                                )
-                            in
-                                FilteredTable
+                                    )
+                                in
+                                    HasVolume and HasPeriodOrMonth
+                        ),
+                        HeaderFallbackCandidates = List.Select(
+                            {0 .. List.Count(RowList) - 1},
+                            (idx) =>
+                                let
+                                    RawRow = RowList{idx},
+                                    RowUpper = List.Transform(RawRow, each fxNorm(_))
+                                in
+                                    List.AnyTrue(List.Transform(RowUpper, each Text.Contains(_, "PERIOD")))
+                                    or List.AnyTrue(List.Transform(RawRow, each fxIsDateValue(_)))
+                        ),
+                        HeaderRowIndex =
+                            if List.Count(HeaderStrictCandidates) > 0 then HeaderStrictCandidates{0}
+                            else if List.Count(HeaderFallbackCandidates) > 0 then HeaderFallbackCandidates{0}
+                            else null,
+
+                        ParsedOutput =
+                            if HeaderRowIndex = null then
+                                EmptyResultTable
+                            else
+                                let
+                                    HeaderRow = RowList{HeaderRowIndex},
+                                    HeaderUpper = List.Transform(HeaderRow, each fxNorm(_)),
+
+                                    // Locate current-period Revenue column (prefer non-YTD PERIOD, then month word, then Excel date cell)
+                                    PeriodCandidates = List.Select(
+                                        {0 .. List.Count(HeaderUpper) - 1},
+                                        each Text.Contains(HeaderUpper{_}, "PERIOD") and not Text.Contains(HeaderUpper{_}, "YTD")
+                                    ),
+                                    MonthCandidates = List.Select(
+                                        {0 .. List.Count(HeaderUpper) - 1},
+                                        (idx) =>
+                                            not Text.Contains(HeaderUpper{idx}, "YTD")
+                                            and not Text.Contains(HeaderUpper{idx}, "VOLUME")
+                                            and not Text.Contains(HeaderUpper{idx}, "MCM")
+                                            and fxHasMonthWord(HeaderUpper{idx})
+                                    ),
+                                    DateCandidates = List.Select(
+                                        {0 .. List.Count(HeaderRow) - 1},
+                                        (idx) => fxIsDateValue(HeaderRow{idx}) and not Text.Contains(HeaderUpper{idx}, "YTD")
+                                    ),
+                                    PeriodColIndex =
+                                        if List.Count(PeriodCandidates) > 0 then PeriodCandidates{0}
+                                        else if List.Count(MonthCandidates) > 0 then MonthCandidates{0}
+                                        else if List.Count(DateCandidates) > 0 then DateCandidates{0}
+                                        else null
+                                in
+                                    if PeriodColIndex = null then
+                                        EmptyResultTable
+                                    else
+                                        let
+                                            // Locate matching Volume column
+                                            NextRowUpper =
+                                                if HeaderRowIndex + 1 < List.Count(RowList)
+                                                then List.Transform(RowList{HeaderRowIndex + 1}, each fxNorm(_))
+                                                else {},
+                                            RightVolNamedSameRow = List.Select(
+                                                {PeriodColIndex + 1 .. List.Count(HeaderUpper) - 1},
+                                                each (Text.Contains(HeaderUpper{_}, "VOLUME") or Text.Contains(HeaderUpper{_}, "MCM"))
+                                                    and not Text.Contains(HeaderUpper{_}, "YTD")
+                                            ),
+                                            RightVolNextRow = List.Select(
+                                                {PeriodColIndex + 1 .. List.Count(NextRowUpper) - 1},
+                                                each (Text.Contains(NextRowUpper{_}, "VOLUME") or Text.Contains(NextRowUpper{_}, "MCM"))
+                                                    and not Text.Contains(NextRowUpper{_}, "YTD")
+                                            ),
+                                            RightVolSameRow = List.Select(
+                                                {PeriodColIndex + 1 .. List.Count(HeaderUpper) - 1},
+                                                each HeaderUpper{_} <> "" and not Text.Contains(HeaderUpper{_}, "YTD")
+                                            ),
+                                            VolumeColIndex =
+                                                if List.Count(RightVolNamedSameRow) > 0 then RightVolNamedSameRow{0}
+                                                else if List.Count(RightVolNextRow) > 0 then RightVolNextRow{0}
+                                                else if List.Count(RightVolSameRow) > 0 then RightVolSameRow{0}
+                                                else null,
+
+                                            // Determine Month & Year independently: Header -> Sheet -> File -> TargetYear
+                                            RawHeaderVal = try HeaderRow{PeriodColIndex} otherwise null,
+                                            HeaderMonth = fxExtractMonth(RawHeaderVal),
+                                            SheetMonth = fxExtractMonth(sheetName),
+                                            FileMonth = fxExtractMonth(fileName),
+                                            MonthNum =
+                                                if HeaderMonth <> null then HeaderMonth
+                                                else if SheetMonth <> null then SheetMonth
+                                                else FileMonth,
+
+                                            HeaderYear = fxExtractYear(RawHeaderVal),
+                                            SheetYear = fxExtractYear(sheetName),
+                                            FileYear = fxExtractYear(fileName),
+                                            YearNum =
+                                                if HeaderYear <> null then HeaderYear
+                                                else if SheetYear <> null then SheetYear
+                                                else if FileYear <> null then FileYear
+                                                else TargetYear,
+
+                                            PeriodDate = if YearNum <> null and MonthNum <> null then #date(YearNum, MonthNum, 1) else null,
+
+                                            // Auto-detect item label column & data row range
+                                            SearchColLimit = if PeriodColIndex > 0 then PeriodColIndex - 1 else 0,
+                                            FindLabelPos = (targetCheck as function) as record =>
+                                                let
+                                                    MatchesPerRow = List.Transform(
+                                                        {0 .. List.Count(RowList) - 1},
+                                                        (rIdx) =>
+                                                            let
+                                                                r = RowList{rIdx},
+                                                                MaxC = List.Min({SearchColLimit, List.Count(r) - 1}),
+                                                                FoundCols = if MaxC >= 0 then List.Select(
+                                                                    {0 .. MaxC},
+                                                                    (cIdx) => targetCheck(fxNorm(r{cIdx}))
+                                                                ) else {}
+                                                            in
+                                                                if List.Count(FoundCols) > 0 then [RowIdx = rIdx, ColIdx = FoundCols{0}] else null
+                                                    ),
+                                                    NonNull = List.RemoveNulls(MatchesPerRow)
+                                                in
+                                                    if List.Count(NonNull) > 0 then NonNull{0} else [RowIdx = -1, ColIdx = -1],
+
+                                            RevHeaderPos = FindLabelPos((t) => List.Contains({"REVENUES", "REVENUES:", "REVENUE", "REVENUE:"}, t)),
+                                            TotalRevPos = FindLabelPos((t) => Text.StartsWith(t, "TOTAL REVENUE")),
+                                            ExpensesPos = FindLabelPos((t) => Text.StartsWith(t, "EXPENSES")),
+
+                                            LabelColIndex =
+                                                if RevHeaderPos[ColIdx] >= 0 then RevHeaderPos[ColIdx]
+                                                else if TotalRevPos[ColIdx] >= 0 then TotalRevPos[ColIdx]
+                                                else 0,
+
+                                            StartIdx =
+                                                if RevHeaderPos[RowIdx] >= 0 then RevHeaderPos[RowIdx] + 1
+                                                else HeaderRowIndex + 1,
+
+                                            EndIdx =
+                                                if TotalRevPos[RowIdx] > StartIdx then TotalRevPos[RowIdx]
+                                                else if ExpensesPos[RowIdx] > StartIdx then ExpensesPos[RowIdx]
+                                                else List.Count(RowList),
+
+                                            SafeStart = List.Min({StartIdx, List.Count(RowList)}),
+                                            SafeCount = List.Max({0, EndIdx - SafeStart}),
+                                            DataRows = List.Range(RowList, SafeStart, SafeCount),
+
+                                            ParsedRecords = List.Transform(
+                                                DataRows,
+                                                (row) => [
+                                                    SheetName = sheetName,
+                                                    PeriodDate = PeriodDate,
+                                                    RevenueItem = if List.Count(row) > LabelColIndex then (try if row{LabelColIndex} <> null then Text.Trim(Text.Replace(Text.Clean(Text.From(row{LabelColIndex})), Character.FromNumber(160), " ")) else null otherwise null) else null,
+                                                    Revenue = if List.Count(row) > PeriodColIndex then (try Number.From(row{PeriodColIndex}) otherwise null) else null,
+                                                    VolumeMCM = if VolumeColIndex <> null and List.Count(row) > VolumeColIndex then (try Number.From(row{VolumeColIndex}) otherwise null) else null
+                                                ]
+                                            ),
+                                            RawTable = Table.FromRecords(ParsedRecords, {"SheetName", "PeriodDate", "RevenueItem", "Revenue", "VolumeMCM"}),
+
+                                            FilteredTable = Table.SelectRows(
+                                                RawTable,
+                                                each [RevenueItem] <> null
+                                                    and [RevenueItem] <> ""
+                                                    and ([Revenue] <> null or [VolumeMCM] <> null)
+                                                    and not (
+                                                        Text.StartsWith(Text.Lower([RevenueItem]), "revenue under")
+                                                        and not Text.StartsWith(Text.Lower([RevenueItem]), "revenue under gda")
+                                                    )
+                                                    and not Text.Contains(Text.Lower([RevenueItem]), "condensate sales")
+                                            )
+                                        in
+                                            FilteredTable
+                    in
+                        ParsedOutput
         in
-            ParsedOutput,
+            ParsedSheet,
 
     // 3B. Process all relevant visible sheets in a workbook
     fxProcessWorkbook = (fileBinary as binary, fileName as text) as table =>
@@ -285,8 +344,16 @@ let
                         ),
                         CandidateSheets = if Table.RowCount(MatchingSheets) > 0 then MatchingSheets else Table.FirstN(VisibleSheets, 1),
 
-                        MonthNamedSheets = Table.SelectRows(CandidateSheets, each fxHasMonthWord(fxNorm([Name]))),
-                        TargetSheets = if Table.RowCount(MonthNamedSheets) > 0 then MonthNamedSheets else CandidateSheets,
+                        // Exclude summary/YTD/overview sheets when other sheets exist
+                        SummaryKeywords = {"SUMMARY", "OVERVIEW", "TOTAL", "YTD", "TEMPLATE", "OSSZESIT", "ÖSSZESÍT"},
+                        NonSummarySheets = Table.SelectRows(
+                            CandidateSheets,
+                            each not List.AnyTrue(List.Transform(SummaryKeywords, (kw) => Text.Contains(fxNorm([Name]), kw)))
+                        ),
+                        BaseSheets = if Table.RowCount(NonSummarySheets) > 0 then NonSummarySheets else CandidateSheets,
+
+                        MonthNamedSheets = Table.SelectRows(BaseSheets, each fxIsMonthSheetName([Name])),
+                        TargetSheets = if Table.RowCount(MonthNamedSheets) > 0 then MonthNamedSheets else BaseSheets,
 
                         ProcessedSheets = Table.AddColumn(
                             TargetSheets,
@@ -320,8 +387,28 @@ let
     ),
     RenamedCols = Table.RenameColumns(ExpandedData, {{"Name", "SourceFile"}, {"Date modified", "DateModified"}}),
 
-    // 5. Deduplicate months (FINAL files win, then latest DateModified)
-    NonNullDates = Table.SelectRows(RenamedCols, each [PeriodDate] <> null),
+    // Set key column types before filtering and deduplication
+    PreTyped = Table.TransformColumnTypes(
+        RenamedCols,
+        {
+            {"SourceFile", type text},
+            {"SheetName", type text},
+            {"IsFinal", type logical},
+            {"PeriodDate", type date},
+            {"RevenueItem", type text},
+            {"Revenue", type number},
+            {"VolumeMCM", type number}
+        }
+    ),
+
+    // 5. Filter to TargetYear (if set)
+    YearFiltered =
+        if TargetYear <> null
+        then Table.SelectRows(PreTyped, each [PeriodDate] <> null and Date.Year([PeriodDate]) = TargetYear)
+        else PreTyped,
+
+    // 6. Deduplicate months (FINAL files win, then latest DateModified)
+    NonNullDates = Table.SelectRows(YearFiltered, each [PeriodDate] <> null),
     DistinctFileMonths = Table.Distinct(
         Table.SelectColumns(NonNullDates, {"PeriodDate", "SourceFile", "SheetName", "IsFinal", "DateModified"})
     ),
@@ -339,7 +426,7 @@ let
                     })
                 in
                     Table.FirstN(Sorted, 1),
-                type table [PeriodDate=date, SourceFile=text, SheetName=text, IsFinal=logical, DateModified=datetime]
+                type table
             }
         }
     ),
@@ -352,29 +439,13 @@ let
         "Match",
         JoinKind.Inner
     ),
-    NullDates = Table.SelectRows(RenamedCols, each [PeriodDate] = null),
+    NullDates = Table.SelectRows(YearFiltered, each [PeriodDate] = null),
     FinalCombined = Table.Combine({
         Table.SelectColumns(DeduplicatedDated, {"SourceFile", "PeriodDate", "RevenueItem", "Revenue", "VolumeMCM"}),
         Table.SelectColumns(NullDates, {"SourceFile", "PeriodDate", "RevenueItem", "Revenue", "VolumeMCM"})
     }),
 
-    // 6. Filter to TargetYear (if set)
-    YearFiltered =
-        if TargetYear <> null
-        then Table.SelectRows(FinalCombined, each [PeriodDate] <> null and Date.Year([PeriodDate]) = TargetYear)
-        else FinalCombined,
-
-    // 7. Set types and sort
-    TypedTable = Table.TransformColumnTypes(
-        YearFiltered,
-        {
-            {"SourceFile", type text},
-            {"PeriodDate", type date},
-            {"RevenueItem", type text},
-            {"Revenue", type number},
-            {"VolumeMCM", type number}
-        }
-    ),
-    SortedTable = Table.Sort(TypedTable, {{"PeriodDate", Order.Ascending}, {"RevenueItem", Order.Ascending}})
+    // 7. Sort final output
+    SortedTable = Table.Sort(FinalCombined, {{"PeriodDate", Order.Ascending}, {"RevenueItem", Order.Ascending}})
 in
     SortedTable

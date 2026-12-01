@@ -1,7 +1,7 @@
 let
     // 1. Set the folder path for this year and the target year (set TargetYear = null to load all years in the folder)
     FolderPath = ..............,
-    TargetYear = ......,
+    TargetYear = year/null,
 
     // Empty schema table for safely skipping non-matching or empty sheets
     EmptyResultTable = #table(

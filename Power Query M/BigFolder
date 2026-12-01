@@ -1,6 +1,6 @@
 let
     // 1. Main folder path (automatically scans subfolders as well, e.g. 2024, 2025, 2026)
-    FolderPath = .........,
+    FolderPath = ............,
 
     // Empty schema table for safely skipping invalid or non-revenue files
     EmptyResultTable = #table(
@@ -108,18 +108,26 @@ let
                             {{"Data", each fxCleanSheetErrors(_), type table}}
                         ),
 
-                        // Pick the first visible sheet containing REVENUE (fallback: first visible sheet)
-                        MatchingSheets = Table.SelectRows(
+                        // Score visible sheets so multi-sheet workbooks pick the actual revenue+volume data sheet
+                        SheetMatches = Table.AddColumn(
                             VisibleSheets,
+                            "MatchScore",
                             each let
                                 RowsText = List.Transform(
                                     Table.ToRows([Data]),
                                     (r) => Text.Upper(Text.Combine(List.Transform(r, each try if _ = null then "" else Text.From(_) otherwise ""), " "))
-                                )
+                                ),
+                                HasRevenue = List.AnyTrue(List.Transform(RowsText, each Text.Contains(_, "REVENUE"))),
+                                HasVolume = List.AnyTrue(List.Transform(RowsText, each Text.Contains(_, "VOLUME") or Text.Contains(_, "MCM"))),
+                                HasPeriod = List.AnyTrue(List.Transform(RowsText, each Text.Contains(_, "PERIOD") or fxHasMonthWord(_)))
                             in
-                                List.AnyTrue(List.Transform(RowsText, each Text.Contains(_, "REVENUE")))
+                                (if HasRevenue and HasVolume and HasPeriod then 3
+                                 else if HasRevenue and HasPeriod then 2
+                                 else if HasRevenue then 1
+                                 else 0)
                         ),
-                        TargetSheet = if Table.RowCount(MatchingSheets) > 0 then MatchingSheets{0}[Data] else VisibleSheets{0}[Data],
+                        BestSheets = Table.Sort(SheetMatches, {{"MatchScore", Order.Descending}}),
+                        TargetSheet = BestSheets{0}[Data],
                         RowList = Table.ToRows(TargetSheet),
 
                         // Locate header row dynamically

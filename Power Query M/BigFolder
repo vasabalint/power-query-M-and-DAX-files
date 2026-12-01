@@ -1,14 +1,14 @@
 let
-    // 1. Fő mappa elérési útja (az almappákat is automatikusan beolvassa, pl. 2024, 2025, 2026)
-    FolderPath = _____,
+    // 1. Main folder path (automatically scans subfolders as well, e.g. 2024, 2025, 2026)
+    FolderPath = .........,
 
-    // Üres sématábla hibás vagy nem releváns fájlok biztonságos átugrásához
+    // Empty schema table for safely skipping invalid or non-revenue files
     EmptyResultTable = #table(
         {"PeriodDate", "RevenueItem", "Revenue", "VolumeMCM"},
         {}
     ),
 
-    // 2. Hónapszótár (angol és magyar teljes/rövidített nevek)
+    // 2. Month dictionary (English and Hungarian full/abbreviated names)
     MonthLookup = [
         JAN = 1, JANUARY = 1, JANUAR = 1, #"JANUÁR" = 1,
         FEB = 2, FEBRUARY = 2, FEBRUAR = 2, #"FEBRUÁR" = 2,
@@ -24,7 +24,7 @@ let
         DEC = 12, DECEMBER = 12
     ],
 
-    // Segédfüggvény: munkalap összes Excel cellahibájának (#N/A, #DIV/0!, #VALUE! stb.) null-ra cserélése
+    // Helper: replace all Excel cell errors (#N/A, #DIV/0!, #VALUE!, etc.) with null across the sheet
     fxCleanSheetErrors = (tbl as table) as table =>
         let
             ColNames = Table.ColumnNames(tbl),
@@ -32,21 +32,21 @@ let
         in
             Table.ReplaceErrorValues(tbl, ErrorReplacements),
 
-    // Segédfüggvény: szöveg biztonságos normalizálása (hibás cella esetén üres szöveg)
+    // Helper: safely normalize text (strip NBSP, trim, and return "" on cell errors)
     fxNorm = (val as any) as text =>
         try
             if val = null then ""
             else Text.Upper(Text.Trim(Text.Replace(Text.Clean(Text.From(val)), Character.FromNumber(160), " ")))
         otherwise "",
 
-    // Segédfüggvény: tartalmaz-e érvényes hónapnevet
+    // Helper: check if a text cell contains a valid month word
     fxHasMonthWord = (txt as text) as logical =>
         let
             Words = List.Select(Text.SplitAny(txt, " ,.-_/()0123456789"), each _ <> "")
         in
             List.AnyTrue(List.Transform(Words, each Record.FieldOrDefault(MonthLookup, _, null) <> null)),
 
-    // Segédfüggvény: PeriodDate (hónap 1. napja) kinyerése fejlécből vagy fájlnévből
+    // Helper: parse PeriodDate (1st of month) from header or filename
     fxParseDate = (rawText as nullable text) as nullable date =>
         let
             Clean = if rawText = null then "" else fxNorm(rawText),
@@ -73,7 +73,7 @@ let
                 else if Text.Length(DigitsOnly) >= 2 then 2000 + Number.FromText(Text.End(DigitsOnly, 2))
                 else null,
 
-            // Ha nincs szöveges hónapnév (pl. 2024_05.xlsx), keressünk 01..12 számot a fennmaradó tokenek közt
+            // Fallback when no month word is present (e.g. 2024_05.xlsx): look for 01..12 token
             MonthNumTokens = List.Select(
                 NumTokens,
                 each Text.Length(_) <= 2
@@ -88,7 +88,7 @@ let
         in
             Result,
 
-    // 3. Egy havi Excel fájl dinamikus feldolgozása
+    // 3. Process a single monthly Excel file dynamically
     fxProcessWorkbook = (fileBinary as binary, fileName as text) as table =>
         let
             Workbook = Excel.Workbook(fileBinary, null, true),
@@ -102,13 +102,13 @@ let
                     EmptyResultTable
                 else
                     let
-                        // Minden látható munkalap cellahibáinak (#N/A stb.) megtisztítása még a keresés előtt
+                        // Clean cell errors (#N/A, etc.) in all visible sheets before searching
                         VisibleSheets = Table.TransformColumns(
                             VisibleSheetsRaw,
                             {{"Data", each fxCleanSheetErrors(_), type table}}
                         ),
 
-                        // Első látható lap kiválasztása, amely tartalmazza a REVENUE szót (tartalék: első látható lap)
+                        // Pick the first visible sheet containing REVENUE (fallback: first visible sheet)
                         MatchingSheets = Table.SelectRows(
                             VisibleSheets,
                             each let
@@ -122,7 +122,7 @@ let
                         TargetSheet = if Table.RowCount(MatchingSheets) > 0 then MatchingSheets{0}[Data] else VisibleSheets{0}[Data],
                         RowList = Table.ToRows(TargetSheet),
 
-                        // Fejlécsor dinamikus keresése
+                        // Locate header row dynamically
                         HeaderStrictCandidates = List.Select(
                             {0 .. List.Count(RowList) - 1},
                             (idx) =>
@@ -156,7 +156,7 @@ let
                                     HeaderRow = RowList{HeaderRowIndex},
                                     HeaderUpper = List.Transform(HeaderRow, each fxNorm(_)),
 
-                                    // Aktuális időszaki bevétel oszlop keresése (nem YTD)
+                                    // Locate current-period Revenue column (non-YTD)
                                     PeriodCandidates = List.Select(
                                         {0 .. List.Count(HeaderUpper) - 1},
                                         each Text.Contains(HeaderUpper{_}, "PERIOD") and not Text.Contains(HeaderUpper{_}, "YTD")
@@ -180,7 +180,7 @@ let
                                         let
                                             PeriodHeaderText = HeaderUpper{PeriodColIndex},
 
-                                            // Hozzá tartozó Volume oszlop megkeresése (azonos vagy következő sorban)
+                                            // Locate matching Volume column (same header row or next row)
                                             NextRowUpper =
                                                 if HeaderRowIndex + 1 < List.Count(RowList)
                                                 then List.Transform(RowList{HeaderRowIndex + 1}, each fxNorm(_))
@@ -198,7 +198,7 @@ let
                                                 else if List.Count(RightVolNextRow) > 0 then RightVolNextRow{0}
                                                 else null,
 
-                                            // Dátum kiolvasása (először valódi dátumcellaként, majd szöveges fejlécből, végül fájlnévből)
+                                            // Parse date (native date cell first, then header text, then filename)
                                             RawHeaderVal = try HeaderRow{PeriodColIndex} otherwise null,
                                             HeaderAsDate =
                                                 try
@@ -209,7 +209,7 @@ let
                                             HeaderDate = if HeaderAsDate <> null then HeaderAsDate else fxParseDate(PeriodHeaderText),
                                             PeriodDate = if HeaderDate <> null then HeaderDate else fxParseDate(fileName),
 
-                                            // Tételsorok oszlopának és tartományának automatikus megkeresése
+                                            // Auto-detect item label column and row boundaries
                                             SearchColLimit = if PeriodColIndex > 0 then PeriodColIndex - 1 else 0,
                                             FindLabelPos = (targetCheck as function) as record =>
                                                 let
@@ -252,7 +252,7 @@ let
                                             SafeCount = List.Max({0, EndIdx - SafeStart}),
                                             DataRows = List.Range(RowList, SafeStart, SafeCount),
 
-                                            // Tiszta rekordok felépítése (minden cellahiba-védelemmel)
+                                            // Build clean records (error-safe)
                                             ParsedRecords = List.Transform(
                                                 DataRows,
                                                 (row) => [
@@ -264,7 +264,7 @@ let
                                             ),
                                             RawTable = Table.FromRecords(ParsedRecords, {"PeriodDate", "RevenueItem", "Revenue", "VolumeMCM"}),
 
-                                            // Üres/alfejléc sorok, "revenue under ..." (KIVÉVE GDA) és "condensate sales" kiszűrése
+                                            // Exclude blank/subheader rows, "revenue under ..." (EXCEPT GDA), and "condensate sales"
                                             FilteredTable = Table.SelectRows(
                                                 RawTable,
                                                 each [RevenueItem] <> null
@@ -283,7 +283,7 @@ let
         in
             ResultTable,
 
-    // 4. Összes érvényes Excel fájl beolvasása a mappából (és almappáiból)
+    // 4. Read all valid Excel files from the folder (including subfolders)
     SourceFolder = Folder.Files(FolderPath),
     ExcelFiles = Table.SelectRows(
         SourceFolder,
@@ -300,7 +300,7 @@ let
     ),
     RenamedCols = Table.RenameColumns(ExpandedData, {{"Name", "SourceFile"}}),
 
-    // 5. Típusok beállítása és rendezés
+    // 5. Set types and sort
     TypedTable = Table.TransformColumnTypes(
         RenamedCols,
         {

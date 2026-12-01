@@ -12,8 +12,36 @@ MoM Growth % = DIVIDE([Total Revenue] - [Prev Month Revenue], [Prev Month Revenu
 
 Avg Price per MCM = DIVIDE([Total Revenue], [Total Volume (MCM)])
 
+Revenue PY (Előző év) = 
+CALCULATE([Total Revenue], SAMEPERIODLASTYEAR(DimDate[Date]))
+
+Revenue YoY % = 
+DIVIDE([Total Revenue] - [Revenue PY (Előző év)], [Revenue PY (Előző év)], 0)
+
 Revenue Share % = 
 DIVIDE(
     [Total Revenue],
     CALCULATE([Total Revenue], ALL(Fact_Revenues[RevenueItem]))
 )
+
+Volume Share % = 
+DIVIDE(
+    [Total Volume (MCM)],
+    CALCULATE([Total Volume (MCM)], ALL(Revenues[RevenueItem])),
+    0
+)
+
+Revenue Rank = 
+RANKX(ALL(Revenues[RevenueItem]), [Total Revenue], , DESC, Dense)
+
+Volume PM (MCM) = 
+CALCULATE([Total Volume (MCM)], DATEADD(DimDate[Date], -1, MONTH))
+
+Unit Price PM = 
+CALCULATE([Unit Price (Rev / MCM)], DATEADD(DimDate[Date], -1, MONTH))
+
+Volume Impact (MoM) = 
+([Total Volume (MCM)] - [Volume PM (MCM)]) * [Unit Price PM]
+
+Price Impact (MoM) = 
+([Unit Price (Rev / MCM)] - [Unit Price PM]) * [Total Volume (MCM)]

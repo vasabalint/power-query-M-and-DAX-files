@@ -1,6 +1,6 @@
 let
     // 1. Fő mappa elérési útja (az almappákat is automatikusan beolvassa, pl. 2024, 2025, 2026)
-    FolderPath = "C:\Users\Balint\OneDrive - Debreceni Egyetem\Szakmai gyakorlat\szakdolgozat\mock_2026_months",
+    FolderPath = _____,
 
     // Üres sématábla hibás vagy nem releváns fájlok biztonságos átugrásához
     EmptyResultTable = #table(

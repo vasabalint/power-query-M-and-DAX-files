@@ -1,0 +1,43 @@
+DimRevenueItem = 
+VAR BaseItems =
+    ADDCOLUMNS(
+        DISTINCT('All years'[RevenueItem]),
+        "SubCategory",
+            SWITCH(
+                TRUE(),
+                CONTAINSSTRING([RevenueItem], "Interest"), "Interest Revenue",
+                CONTAINSSTRING([RevenueItem], "Rollover"), "Rollover",
+                CONTAINSSTRING([RevenueItem], "GDA"), "GDA",
+                CONTAINSSTRING([RevenueItem], "GSA"), "GSA",
+                CONTAINSSTRING([RevenueItem], "SPA"), "SPA",
+                CONTAINSSTRING([RevenueItem], "CSA"), "CSA",
+                CONTAINSSTRING([RevenueItem], "Back-to-back"), "Back-to-Back",
+                "Other"
+            )
+    )
+RETURN
+ADDCOLUMNS(
+    BaseItems,
+    "MainCategory",
+        SWITCH(
+            [SubCategory],
+            "Interest Revenue", "Financial",
+            "Rollover", "Rollover & Adjustments",
+            "Other", "Other",
+            "Contract / Gas Sales"
+        ),
+    "IsGasSales",
+        NOT ([SubCategory] IN {"Interest Revenue", "Rollover", "Other"}),
+    "SortOrder",
+        SWITCH(
+            [SubCategory],
+            "SPA", 1,
+            "GSA", 2,
+            "GDA", 3,
+            "CSA", 4,
+            "Back-to-Back", 5,
+            "Rollover", 6,
+            "Interest Revenue", 7,
+            99
+        )
+)

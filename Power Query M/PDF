@@ -1,0 +1,120 @@
+let
+    FolderPath = "C:\Path\To\Your\Company\PDF_Folder",
+
+    MonthLookup = [
+        JAN = 1, JANUARY = 1, FEB = 2, FEBRUARY = 2, MAR = 3, MARCH = 3,
+        APR = 4, APRIL = 4, MAY = 5, JUN = 6, JUNE = 6,
+        JUL = 7, JULY = 7, AUG = 8, AUGUST = 8, SEP = 9, SEPT = 9, SEPTEMBER = 9,
+        OCT = 10, OCTOBER = 10, NOV = 11, NOVEMBER = 11, DEC = 12, DECEMBER = 12
+    ],
+
+    // Helper: strip extension & normalize separators to spaces
+    fxBaseTokens = (fileName as text) as list =>
+        let
+            NoExt = Text.BeforeDelimiter(fileName, ".", {0, RelativePosition.FromEnd}),
+            Upper = Text.Upper(NoExt),
+            Tokens = List.Select(Text.SplitAny(Upper, " _-(),[]"), each _ <> "")
+        in
+            Tokens,
+
+    // Helper: detect SD1 or SD2
+    fxGetAsset = (fileName as text) as nullable text =>
+        let
+            Tokens = fxBaseTokens(fileName)
+        in
+            if List.Contains(Tokens, "SD1") then "SD1"
+            else if List.Contains(Tokens, "SD2") then "SD2"
+            else null,
+
+    // Helper: check if filename matches "SD1/SD2 + HA + Hydrocarbon Allocation Report"
+    fxIsTargetFile = (fileName as text) as logical =>
+        let
+            Tokens = fxBaseTokens(fileName),
+            Normalized = Text.Combine(Tokens, " "),
+            HasAsset = fxGetAsset(fileName) <> null,
+            HasHA = List.Contains(Tokens, "HA"),
+            HasReportName = Text.Contains(Normalized, "HYDROCARBON ALLOCATION REPORT")
+        in
+            HasAsset and HasHA and HasReportName,
+
+    // Helper: parse Month + Year into 1st of month (supports "Jan 2026", "January 2026", "2026_01")
+    fxParseDate = (fileName as text) as nullable date =>
+        let
+            Tokens = fxBaseTokens(fileName),
+            MatchedMonths = List.RemoveNulls(List.Transform(Tokens, each Record.FieldOrDefault(MonthLookup, _, null))),
+            Year4 = List.Select(Tokens, each Text.Length(_) = 4 and Text.Select(_, {"0".."9"}) = _ and Text.StartsWith(_, "20")),
+            YearNum = if List.Count(Year4) > 0 then Number.FromText(List.Last(Year4)) else null,
+            MonthNum =
+                if List.Count(MatchedMonths) > 0 then MatchedMonths{0}
+                else
+                    // Fallback if month is numeric (e.g., 01..12)
+                    let
+                        NumMonths = List.Select(Tokens, each (Text.Length(_) = 2 or Text.Length(_) = 1) and Text.Select(_, {"0".."9"}) = _ and Number.FromText(_) >= 1 and Number.FromText(_) <= 12)
+                    in
+                        if List.Count(NumMonths) > 0 then Number.FromText(List.Last(NumMonths)) else null
+        in
+            if YearNum <> null and MonthNum <> null then #date(YearNum, MonthNum, 1) else null,
+
+    // Helper: parse version number (v1, v2, v10, v1.2) into a numeric sort key
+    fxParseVersion = (fileName as text) as number =>
+        let
+            Tokens = fxBaseTokens(fileName),
+            VersionTokens = List.Select(
+                Tokens,
+                (t) =>
+                    Text.StartsWith(t, "V")
+                    and Text.Length(t) > 1
+                    and let afterV = Text.Range(t, 1) in
+                        Text.Select(afterV, {"0".."9", "."}) = afterV
+                        and Text.Select(afterV, {"0".."9"}) <> ""
+            ),
+            LastVer = if List.Count(VersionTokens) > 0 then Text.Range(List.Last(VersionTokens), 1) else null,
+            Parts = if LastVer <> null then Text.Split(LastVer, ".") else {},
+            Major = if List.Count(Parts) >= 1 then (try Number.FromText(Parts{0}) otherwise 0) else 0,
+            Minor = if List.Count(Parts) >= 2 then (try Number.FromText(Parts{1}) otherwise 0) else 0
+        in
+            Major * 1000 + Minor,
+
+    // 1. Read folder and filter to ONLY matching PDFs
+    Source = Folder.Files(FolderPath),
+    MatchingPdfs = Table.SelectRows(
+        Source,
+        each Text.Lower([Extension]) = ".pdf"
+            and not Text.StartsWith([Name], "~$")
+            and not (try [Attributes][Hidden] otherwise false)
+            and fxIsTargetFile([Name])
+    ),
+
+    // 2. Extract Asset (SD1/SD2), PeriodDate, and numeric VersionNum
+    AddAsset = Table.AddColumn(MatchingPdfs, "Asset", each fxGetAsset([Name]), type text),
+    AddPeriodDate = Table.AddColumn(AddAsset, "PeriodDate", each fxParseDate([Name]), type date),
+    AddVersion = Table.AddColumn(AddPeriodDate, "VersionNum", each fxParseVersion([Name]), type number),
+
+    // Remove any file where date couldn't be parsed
+    ValidDates = Table.SelectRows(AddVersion, each [PeriodDate] <> null),
+
+    // 3. Keep ONLY the latest version per (Asset, PeriodDate)
+    GroupedLatest = Table.Group(
+        ValidDates,
+        {"Asset", "PeriodDate"},
+        {
+            {
+                "LatestFile",
+                each Table.FirstN(
+                    Table.Sort(_, {{"VersionNum", Order.Descending}, {"Date modified", Order.Descending}}),
+                    1
+                ),
+                type table
+            }
+        }
+    ),
+    LatestFilesOnly = Table.ExpandTableColumn(
+        GroupedLatest,
+        "LatestFile",
+        {"Name", "Content", "VersionNum", "Date modified"},
+        {"SourceFile", "Content", "VersionNum", "DateModified"}
+    )
+
+    // 4. Next step: run fxProcessPdf([Content], [SourceFile]) ONLY on LatestFilesOnly!
+in
+    LatestFilesOnly

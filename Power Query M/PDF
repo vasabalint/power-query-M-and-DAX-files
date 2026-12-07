@@ -1,4 +1,5 @@
 let
+    // 1. Set your company PDF folder path here
     FolderPath = "C:\Path\To\Your\Company\PDF_Folder",
 
     MonthLookup = [
@@ -8,7 +9,7 @@ let
         OCT = 10, OCTOBER = 10, NOV = 11, NOVEMBER = 11, DEC = 12, DECEMBER = 12
     ],
 
-    // Helper: strip extension & normalize separators to spaces
+    // Helper: strip extension & normalize separators to tokens
     fxBaseTokens = (fileName as text) as list =>
         let
             NoExt = Text.BeforeDelimiter(fileName, ".", {0, RelativePosition.FromEnd}),
@@ -41,17 +42,25 @@ let
     fxParseDate = (fileName as text) as nullable date =>
         let
             Tokens = fxBaseTokens(fileName),
-            MatchedMonths = List.RemoveNulls(List.Transform(Tokens, each Record.FieldOrDefault(MonthLookup, _, null))),
-            Year4 = List.Select(Tokens, each Text.Length(_) = 4 and Text.Select(_, {"0".."9"}) = _ and Text.StartsWith(_, "20")),
+            MatchedMonths = List.RemoveNulls(
+                List.Transform(Tokens, each Record.FieldOrDefault(MonthLookup, _, null))
+            ),
+            Year4 = List.Select(
+                Tokens,
+                each Text.Length(_) = 4 and Text.Select(_, {"0".."9"}) = _ and Text.StartsWith(_, "20")
+            ),
             YearNum = if List.Count(Year4) > 0 then Number.FromText(List.Last(Year4)) else null,
+            NumMonths = List.Select(
+                Tokens,
+                each (Text.Length(_) = 2 or Text.Length(_) = 1)
+                    and Text.Select(_, {"0".."9"}) = _
+                    and Number.FromText(_) >= 1
+                    and Number.FromText(_) <= 12
+            ),
             MonthNum =
                 if List.Count(MatchedMonths) > 0 then MatchedMonths{0}
-                else
-                    // Fallback if month is numeric (e.g., 01..12)
-                    let
-                        NumMonths = List.Select(Tokens, each (Text.Length(_) = 2 or Text.Length(_) = 1) and Text.Select(_, {"0".."9"}) = _ and Number.FromText(_) >= 1 and Number.FromText(_) <= 12)
-                    in
-                        if List.Count(NumMonths) > 0 then Number.FromText(List.Last(NumMonths)) else null
+                else if List.Count(NumMonths) > 0 then Number.FromText(List.Last(NumMonths))
+                else null
         in
             if YearNum <> null and MonthNum <> null then #date(YearNum, MonthNum, 1) else null,
 
@@ -62,11 +71,13 @@ let
             VersionTokens = List.Select(
                 Tokens,
                 (t) =>
-                    Text.StartsWith(t, "V")
-                    and Text.Length(t) > 1
-                    and let afterV = Text.Range(t, 1) in
-                        Text.Select(afterV, {"0".."9", "."}) = afterV
-                        and Text.Select(afterV, {"0".."9"}) <> ""
+                    let
+                        IsV = Text.StartsWith(t, "V") and Text.Length(t) > 1,
+                        AfterV = if IsV then Text.Range(t, 1) else ""
+                    in
+                        IsV
+                        and Text.Select(AfterV, {"0".."9", "."}) = AfterV
+                        and Text.Select(AfterV, {"0".."9"}) <> ""
             ),
             LastVer = if List.Count(VersionTokens) > 0 then Text.Range(List.Last(VersionTokens), 1) else null,
             Parts = if LastVer <> null then Text.Split(LastVer, ".") else {},
@@ -75,7 +86,7 @@ let
         in
             Major * 1000 + Minor,
 
-    // 1. Read folder and filter to ONLY matching PDFs
+    // 2. Read folder and filter to ONLY matching PDFs
     Source = Folder.Files(FolderPath),
     MatchingPdfs = Table.SelectRows(
         Source,
@@ -85,7 +96,7 @@ let
             and fxIsTargetFile([Name])
     ),
 
-    // 2. Extract Asset (SD1/SD2), PeriodDate, and numeric VersionNum
+    // 3. Extract Asset (SD1/SD2), PeriodDate, and numeric VersionNum
     AddAsset = Table.AddColumn(MatchingPdfs, "Asset", each fxGetAsset([Name]), type text),
     AddPeriodDate = Table.AddColumn(AddAsset, "PeriodDate", each fxParseDate([Name]), type date),
     AddVersion = Table.AddColumn(AddPeriodDate, "VersionNum", each fxParseVersion([Name]), type number),
@@ -93,7 +104,7 @@ let
     // Remove any file where date couldn't be parsed
     ValidDates = Table.SelectRows(AddVersion, each [PeriodDate] <> null),
 
-    // 3. Keep ONLY the latest version per (Asset, PeriodDate)
+    // 4. Keep ONLY the latest version per (Asset, PeriodDate)
     GroupedLatest = Table.Group(
         ValidDates,
         {"Asset", "PeriodDate"},
@@ -113,8 +124,7 @@ let
         "LatestFile",
         {"Name", "Content", "VersionNum", "Date modified"},
         {"SourceFile", "Content", "VersionNum", "DateModified"}
-    )
-
-    // 4. Next step: run fxProcessPdf([Content], [SourceFile]) ONLY on LatestFilesOnly!
+    ),
+    SortedResult = Table.Sort(LatestFilesOnly, {{"PeriodDate", Order.Ascending}, {"Asset", Order.Ascending}})
 in
-    LatestFilesOnly
+    SortedResult

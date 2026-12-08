@@ -1,0 +1,89 @@
+
+
+// Positive = Underlift (entitlement exceeds loadings)
+// Negative = Overlift (loadings exceed monthly entitlement)
+Monthly Net Balance =
+[Total Period Entitlement] - [Total Vessel Loadings]
+
+Lifting Coverage % =
+DIVIDE([Total Vessel Loadings], [Total Period Entitlement])
+
+Total Period Entitlement =
+SUM('Hydrocarbon_Allocation'[Period Entitlement])
+
+Total Vessel Loadings =
+SUM('Hydrocarbon_Allocation'[Vessel Loadings])
+
+YTD Lifting Coverage % =
+DIVIDE([Vessel Loadings YTD], [Period Entitlement YTD])
+
+Period Entitlement YTD =
+TOTALYTD([Total Period Entitlement], 'Calendar'[Date])
+
+Vessel Loadings YTD =
+TOTALYTD([Total Vessel Loadings], 'Calendar'[Date])
+
+YTD Net Balance =
+[Period Entitlement YTD] - [Vessel Loadings YTD]
+
+// Running cumulative balance across all months up to the selected date
+Cumulative Net Balance =
+CALCULATE(
+    [Monthly Net Balance],
+    FILTER(
+        ALLSELECTED('Calendar'[Date]),
+        'Calendar'[Date] <= MAX('Calendar'[Date])
+    )
+)
+
+Entitlement SD1 =
+CALCULATE([Total Period Entitlement], 'Hydrocarbon_Allocation'[Asset] = "SD1")
+
+Entitlement SD2 =
+CALCULATE([Total Period Entitlement], 'Hydrocarbon_Allocation'[Asset] = "SD2")
+
+SD1 Entitlement Share % =
+DIVIDE([Entitlement SD1], [Total Period Entitlement])
+
+Revenue per Loaded Unit =
+DIVIDE([Total Revenue], [Total Vessel Loadings])
+
+// Nyitó egyenleg (= előző hónap záró egyenlege)
+Opening Balance (bbl) =
+VAR MinDate = MIN('Calendar'[Date])
+VAR LastDataDate =
+    CALCULATE(MAX('Hydrocarbon_Allocation'[PeriodDate]), ALL('Hydrocarbon_Allocation'))
+RETURN
+IF(
+    MinDate <= LastDataDate,
+    COALESCE(
+        CALCULATE(
+            [Monthly Net Balance (bbl)],
+            FILTER(
+                ALL('Calendar'[Date]),
+                'Calendar'[Date] < MinDate
+            )
+        ),
+        0
+    )
+)
+
+// Záró egyenleg (= Nyitó + Entitlement - Loadings)
+Closing Balance (bbl) =
+VAR MaxDate = MAX('Calendar'[Date])
+VAR LastDataDate =
+    CALCULATE(MAX('Hydrocarbon_Allocation'[PeriodDate]), ALL('Hydrocarbon_Allocation'))
+RETURN
+IF(
+    MIN('Calendar'[Date]) <= LastDataDate,
+    COALESCE(
+        CALCULATE(
+            [Monthly Net Balance (bbl)],
+            FILTER(
+                ALL('Calendar'[Date]),
+                'Calendar'[Date] <= MaxDate
+            )
+        ),
+        0
+    )
+)

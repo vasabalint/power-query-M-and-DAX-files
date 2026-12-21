@@ -1,4 +1,4 @@
-# Power BI ETL & DAX Release Pack (MVM Upstream Analytics)
+# Power BI ETL & DAX Release Pack (Analytics)
 
 Automated Power Query M pipelines, standardized Star Schema DAX scripts, and an MVM Upstream-branded Power BI Desktop JSON theme for monthly revenue analytics (`All_Years`) and PDF-based hydrocarbon account reporting (`Hydrocarbon_Allocation`).
 

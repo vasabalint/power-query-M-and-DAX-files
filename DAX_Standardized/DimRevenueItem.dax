@@ -1,0 +1,41 @@
+// ============================================================================
+// Calculated Table: DimRevenueItem (Simplified 3-Category Dimension)
+// Groups all distinct 'All_Years'[RevenueItem] labels into 3 executive buckets:
+//   1. Gas Sales
+//   2. GDA
+//   3. Financial Income
+//
+// IMPORTANT (prevents "Error fetching data for this visual"):
+//   - Set Column tools -> Sort by column on [Category] -> [CategorySortOrder].
+//   - NEVER sort [RevenueItem] by [CategorySortOrder], because multiple
+//     distinct RevenueItem labels share the same CategorySortOrder value.
+//   - Create a 1:* single-direction relationship:
+//       'DimRevenueItem'[RevenueItem] (1) -> (*) 'All_Years'[RevenueItem]
+// ============================================================================
+
+DimRevenueItem =
+VAR BaseItems =
+    ADDCOLUMNS(
+        DISTINCT('All_Years'[RevenueItem]),
+        "Category",
+            SWITCH(
+                TRUE(),
+                CONTAINSSTRING([RevenueItem], "GDA"), "GDA",
+                CONTAINSSTRING([RevenueItem], "Interest")
+                    || CONTAINSSTRING([RevenueItem], "Intrest")
+                    || CONTAINSSTRING([RevenueItem], "Financial"), "Financial Income",
+                "Gas Sales"
+            )
+    )
+RETURN
+ADDCOLUMNS(
+    BaseItems,
+    "CategorySortOrder",
+        SWITCH(
+            [Category],
+            "Gas Sales", 1,
+            "GDA", 2,
+            "Financial Income", 3,
+            99
+        )
+)

@@ -1,0 +1,163 @@
+// ============================================================================
+// Measures for 'All_Years' Revenue & Gas Sales Analytics
+// Unified Star Schema references: 'All_Years', 'Calendar', 'DimRevenueItem'
+// ============================================================================
+
+
+// ----------------------------------------------------------------------------
+// 1. Core & Category Measures
+// ----------------------------------------------------------------------------
+
+Total Revenue =
+SUM('All_Years'[Revenue])
+
+Total Volume (MCM) =
+SUM('All_Years'[VolumeMCM])
+
+Gas Sales Revenue =
+CALCULATE(
+    [Total Revenue],
+    'DimRevenueItem'[Category] = "Gas Sales"
+)
+
+GDA Revenue =
+CALCULATE(
+    [Total Revenue],
+    'DimRevenueItem'[Category] = "GDA"
+)
+
+Financial Income =
+CALCULATE(
+    [Total Revenue],
+    'DimRevenueItem'[Category] = "Financial Income"
+)
+
+// Pure Gas unit price (excludes GDA and Financial Income so unit price is not distorted)
+Gas Avg Price (Rev / MCM) =
+DIVIDE(
+    [Gas Sales Revenue],
+    [Total Volume (MCM)]
+)
+
+// Generic unit price (respects external Category filter context)
+Unit Price (Rev / MCM) =
+DIVIDE(
+    [Total Revenue],
+    [Total Volume (MCM)]
+)
+
+
+// ----------------------------------------------------------------------------
+// 2. Category Shares (%)
+// ----------------------------------------------------------------------------
+
+Gas Sales Share % =
+DIVIDE(
+    [Gas Sales Revenue],
+    [Total Revenue]
+)
+
+GDA Share % =
+DIVIDE(
+    [GDA Revenue],
+    [Total Revenue]
+)
+
+Financial Income Share % =
+DIVIDE(
+    [Financial Income],
+    [Total Revenue]
+)
+
+Category Share % =
+DIVIDE(
+    [Total Revenue],
+    CALCULATE(
+        [Total Revenue],
+        ALL('DimRevenueItem'[Category])
+    )
+)
+
+
+// ----------------------------------------------------------------------------
+// 3. Time Intelligence (YTD, MoM, YoY)
+// ----------------------------------------------------------------------------
+
+YTD Revenue =
+TOTALYTD(
+    [Total Revenue],
+    'Calendar'[Date]
+)
+
+YTD Volume (MCM) =
+TOTALYTD(
+    [Total Volume (MCM)],
+    'Calendar'[Date]
+)
+
+PM Revenue =
+CALCULATE(
+    [Total Revenue],
+    DATEADD('Calendar'[Date], -1, MONTH)
+)
+
+Revenue MoM Diff =
+IF(
+    NOT ISBLANK([PM Revenue]),
+    [Total Revenue] - [PM Revenue]
+)
+
+Revenue MoM % =
+DIVIDE(
+    [Revenue MoM Diff],
+    [PM Revenue]
+)
+
+PY Revenue =
+CALCULATE(
+    [Total Revenue],
+    SAMEPERIODLASTYEAR('Calendar'[Date])
+)
+
+Revenue YoY Diff =
+IF(
+    NOT ISBLANK([PY Revenue]),
+    [Total Revenue] - [PY Revenue]
+)
+
+Revenue YoY % =
+DIVIDE(
+    [Revenue YoY Diff],
+    [PY Revenue]
+)
+
+
+// ----------------------------------------------------------------------------
+// 4. MoM Drivers Decomposition (Volume Impact vs. Price Impact)
+// Filter the visual by 'DimRevenueItem'[Category] = "Gas Sales" so that:
+//   Volume Impact (MoM) + Price Impact (MoM) = Gas Revenue MoM Diff
+// ----------------------------------------------------------------------------
+
+PM Volume (MCM) =
+CALCULATE(
+    [Total Volume (MCM)],
+    DATEADD('Calendar'[Date], -1, MONTH)
+)
+
+PM Unit Price =
+CALCULATE(
+    [Gas Avg Price (Rev / MCM)],
+    DATEADD('Calendar'[Date], -1, MONTH)
+)
+
+Volume Impact (MoM) =
+IF(
+    NOT ISBLANK([PM Volume (MCM)]),
+    ([Total Volume (MCM)] - [PM Volume (MCM)]) * [PM Unit Price]
+)
+
+Price Impact (MoM) =
+IF(
+    NOT ISBLANK([PM Unit Price]),
+    ([Gas Avg Price (Rev / MCM)] - [PM Unit Price]) * [Total Volume (MCM)]
+)

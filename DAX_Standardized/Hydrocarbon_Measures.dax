@@ -1,0 +1,128 @@
+// ============================================================================
+// Measures for 'Hydrocarbon_Allocation' (PDF-based Hydrocarbon Account, bbl)
+// Unified Star Schema references: 'Hydrocarbon_Allocation', 'Calendar'
+// Roll-forward equation:
+//   Opening Balance (bbl) + Period Entitlement (bbl) - Vessel Loadings (bbl) = Closing Balance (bbl)
+// ============================================================================
+
+
+// ----------------------------------------------------------------------------
+// 1. Core Aggregations & Balance
+// ----------------------------------------------------------------------------
+
+Total Period Entitlement (bbl) =
+SUM('Hydrocarbon_Allocation'[Period Entitlement])
+
+Total Vessel Loadings (bbl) =
+SUM('Hydrocarbon_Allocation'[Vessel Loadings])
+
+// Positive = Underlift (entitlement exceeds loadings)
+// Negative = Overlift (loadings exceed monthly entitlement)
+Monthly Net Balance (bbl) =
+[Total Period Entitlement (bbl)] - [Total Vessel Loadings (bbl)]
+
+Lifting Coverage % =
+DIVIDE(
+    [Total Vessel Loadings (bbl)],
+    [Total Period Entitlement (bbl)]
+)
+
+
+// ----------------------------------------------------------------------------
+// 2. YTD Measures (smooths lumpy tanker cargo schedules)
+// ----------------------------------------------------------------------------
+
+Period Entitlement YTD (bbl) =
+TOTALYTD(
+    [Total Period Entitlement (bbl)],
+    'Calendar'[Date]
+)
+
+Vessel Loadings YTD (bbl) =
+TOTALYTD(
+    [Total Vessel Loadings (bbl)],
+    'Calendar'[Date]
+)
+
+YTD Net Balance (bbl) =
+[Period Entitlement YTD (bbl)] - [Vessel Loadings YTD (bbl)]
+
+YTD Lifting Coverage % =
+DIVIDE(
+    [Vessel Loadings YTD (bbl)],
+    [Period Entitlement YTD (bbl)]
+)
+
+
+// ----------------------------------------------------------------------------
+// 3. Roll-Forward Opening & Closing Balances
+// Correct on both monthly rows and annual total rows.
+// Stops carrying forward after LastDataDate (no flat tail on future months).
+// ----------------------------------------------------------------------------
+
+Opening Balance (bbl) =
+VAR MinDate = MIN('Calendar'[Date])
+VAR LastDataDate =
+    CALCULATE(
+        MAX('Hydrocarbon_Allocation'[PeriodDate]),
+        ALL('Hydrocarbon_Allocation')
+    )
+RETURN
+IF(
+    MinDate <= LastDataDate,
+    COALESCE(
+        CALCULATE(
+            [Monthly Net Balance (bbl)],
+            FILTER(
+                ALL('Calendar'[Date]),
+                'Calendar'[Date] < MinDate
+            )
+        ),
+        0
+    )
+)
+
+Closing Balance (bbl) =
+VAR MaxDate = MAX('Calendar'[Date])
+VAR LastDataDate =
+    CALCULATE(
+        MAX('Hydrocarbon_Allocation'[PeriodDate]),
+        ALL('Hydrocarbon_Allocation')
+    )
+RETURN
+IF(
+    MIN('Calendar'[Date]) <= LastDataDate,
+    COALESCE(
+        CALCULATE(
+            [Monthly Net Balance (bbl)],
+            FILTER(
+                ALL('Calendar'[Date]),
+                'Calendar'[Date] <= MaxDate
+            )
+        ),
+        0
+    )
+)
+
+
+// ----------------------------------------------------------------------------
+// 4. Asset Split (SD1 vs. SD2)
+// ----------------------------------------------------------------------------
+
+Entitlement SD1 (bbl) =
+CALCULATE(
+    [Total Period Entitlement (bbl)],
+    'Hydrocarbon_Allocation'[Asset] = "SD1"
+)
+
+Entitlement SD2 (bbl) =
+CALCULATE(
+    [Total Period Entitlement (bbl)],
+    'Hydrocarbon_Allocation'[Asset] = "SD2"
+)
+
+SD1 Entitlement Share % =
+DIVIDE(
+    [Entitlement SD1 (bbl)],
+    [Total Period Entitlement (bbl)]
+)

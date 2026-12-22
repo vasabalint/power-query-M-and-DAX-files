@@ -1,6 +1,6 @@
 // ============================================================================
 // Measures for 'All_Years' Revenue & Gas Sales Analytics
-// Unified Star Schema references: 'All_Years', 'Calendar', 'DimRevenueItem'
+// Aligned with live Power BI model: 'All_Years', 'Calendar', 'DimRevenueItem'
 // ============================================================================
 
 
@@ -20,7 +20,7 @@ CALCULATE(
     'DimRevenueItem'[Category] = "Gas Sales"
 )
 
-GDA Revenue =
+Revenue GDA =
 CALCULATE(
     [Total Revenue],
     'DimRevenueItem'[Category] = "GDA"
@@ -33,54 +33,24 @@ CALCULATE(
 )
 
 // Pure Gas unit price (excludes GDA and Financial Income so unit price is not distorted)
-Gas Avg Price (Rev / MCM) =
+Gas Sales Avg Price (Rev / MCM) =
 DIVIDE(
     [Gas Sales Revenue],
     [Total Volume (MCM)]
 )
 
-// Generic unit price (respects external Category filter context)
-Unit Price (Rev / MCM) =
-DIVIDE(
+Revenue Rank =
+RANKX(
+    ALL('DimRevenueItem'[RevenueItem]),
     [Total Revenue],
-    [Total Volume (MCM)]
+    ,
+    DESC,
+    Dense
 )
 
 
 // ----------------------------------------------------------------------------
-// 2. Category Shares (%)
-// ----------------------------------------------------------------------------
-
-Gas Sales Share % =
-DIVIDE(
-    [Gas Sales Revenue],
-    [Total Revenue]
-)
-
-GDA Share % =
-DIVIDE(
-    [GDA Revenue],
-    [Total Revenue]
-)
-
-Financial Income Share % =
-DIVIDE(
-    [Financial Income],
-    [Total Revenue]
-)
-
-Category Share % =
-DIVIDE(
-    [Total Revenue],
-    CALCULATE(
-        [Total Revenue],
-        ALL('DimRevenueItem'[Category])
-    )
-)
-
-
-// ----------------------------------------------------------------------------
-// 3. Time Intelligence (YTD, MoM, YoY)
+// 2. Time Intelligence (YTD, MoM, YoY)
 // ----------------------------------------------------------------------------
 
 YTD Revenue =
@@ -133,9 +103,9 @@ DIVIDE(
 
 
 // ----------------------------------------------------------------------------
-// 4. MoM Drivers Decomposition (Volume Impact vs. Price Impact)
+// 3. MoM Drivers Decomposition (Volume Impact vs. Price Impact)
 // Filter the visual by 'DimRevenueItem'[Category] = "Gas Sales" so that:
-//   Volume Impact (MoM) + Price Impact (MoM) = Gas Revenue MoM Diff
+//   Volume Impact (MoM) + Price Impact (MoM) = Gas Sales Revenue MoM Diff
 // ----------------------------------------------------------------------------
 
 PM Volume (MCM) =
@@ -144,20 +114,21 @@ CALCULATE(
     DATEADD('Calendar'[Date], -1, MONTH)
 )
 
-PM Unit Price =
+// Note: Kept exact name 'PM Unite Price' to match current Power BI Desktop model
+PM Unite Price =
 CALCULATE(
-    [Gas Avg Price (Rev / MCM)],
+    [Gas Sales Avg Price (Rev / MCM)],
     DATEADD('Calendar'[Date], -1, MONTH)
 )
 
 Volume Impact (MoM) =
 IF(
     NOT ISBLANK([PM Volume (MCM)]),
-    ([Total Volume (MCM)] - [PM Volume (MCM)]) * [PM Unit Price]
+    ([Total Volume (MCM)] - [PM Volume (MCM)]) * [PM Unite Price]
 )
 
 Price Impact (MoM) =
 IF(
-    NOT ISBLANK([PM Unit Price]),
-    ([Gas Avg Price (Rev / MCM)] - [PM Unit Price]) * [Total Volume (MCM)]
+    NOT ISBLANK([PM Unite Price]),
+    ([Gas Sales Avg Price (Rev / MCM)] - [PM Unite Price]) * [Total Volume (MCM)]
 )

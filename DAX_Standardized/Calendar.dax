@@ -1,22 +1,21 @@
 // ============================================================================
 // Calculated Table: Calendar (Conformed Date Dimension)
-// Covers the full date range across both 'All_Years' and 'Hydrocarbon_Allocation'
+// Covers the full date range across both 'All_Years' and 'Hydrocarbon'
 //
 // After creating this table in Power BI Desktop:
 //   1. Table tools -> Mark as date table -> Select column: [Date]
 //   2. Column tools -> Sort by column:
-//        - Month     -> MonthNum
-//        - YearMonth -> YearMonthSort
+//        - Month -> MonthNum
 //   3. Create 1:* single-direction relationships:
 //        - 'Calendar'[Date] (1) -> (*) 'All_Years'[PeriodDate]
-//        - 'Calendar'[Date] (1) -> (*) 'Hydrocarbon_Allocation'[PeriodDate]
+//        - 'Calendar'[Date] (1) -> (*) 'Hydrocarbon'[PeriodDate]
 // ============================================================================
 
 Calendar =
 VAR MinRevDate = MIN('All_Years'[PeriodDate])
 VAR MaxRevDate = MAX('All_Years'[PeriodDate])
-VAR MinHCDate = MIN('Hydrocarbon_Allocation'[PeriodDate])
-VAR MaxHCDate = MAX('Hydrocarbon_Allocation'[PeriodDate])
+VAR MinHCDate = MIN('Hydrocarbon'[PeriodDate])
+VAR MaxHCDate = MAX('Hydrocarbon'[PeriodDate])
 VAR StartDate =
     MIN(
         COALESCE(MinRevDate, MinHCDate),
@@ -37,6 +36,5 @@ ADDCOLUMNS(
     "MonthNum", MONTH([Date]),
     "Month", FORMAT([Date], "MMM"),
     "Quarter", "Q" & QUARTER([Date]),
-    "YearMonth", FORMAT([Date], "yyyy.MM"),
-    "YearMonthSort", YEAR([Date]) * 100 + MONTH([Date])
+    "YearMonth", FORMAT([Date], "yyyy.MM")
 )

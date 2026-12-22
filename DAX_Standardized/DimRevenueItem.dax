@@ -6,9 +6,9 @@
 //   3. Financial Income
 //
 // IMPORTANT (prevents "Error fetching data for this visual"):
-//   - Set Column tools -> Sort by column on [Category] -> [CategorySortOrder].
-//   - NEVER sort [RevenueItem] by [CategorySortOrder], because multiple
-//     distinct RevenueItem labels share the same CategorySortOrder value.
+//   - Set Column tools -> Sort by column on [Category] -> [SortOrder].
+//   - NEVER sort [RevenueItem] by [SortOrder], because multiple distinct
+//     RevenueItem labels share the same SortOrder value.
 //   - Create a 1:* single-direction relationship:
 //       'DimRevenueItem'[RevenueItem] (1) -> (*) 'All_Years'[RevenueItem]
 // ============================================================================
@@ -30,7 +30,7 @@ VAR BaseItems =
 RETURN
 ADDCOLUMNS(
     BaseItems,
-    "CategorySortOrder",
+    "SortOrder",
         SWITCH(
             [Category],
             "Gas Sales", 1,
